@@ -207,6 +207,15 @@ Generates *N* random Erdős–Rényi bipartite graphs and computes a metric on e
 | `-c, --calculation METRIC` | Metric to compute on each graph. Options: `nodf`, `lpawbplus`, `dirtlpawbplus`, `degree-distribution`, `bivariate-distribution`. Default: `nodf`. |
 | `--plot` | Render an SVG of the first simulated graph and print to stdout. |
 
+Both distribution calculations print a tab-separated frequency table. The `simulation` column
+numbers graphs from 1 to `--nsims`. Simulations run in parallel, so rows may arrive out of order.
+
+- `degree-distribution` prints `simulation`, `stratum`, `degree`, `count`. Each count is the
+  number of nodes with that exact degree in the stratum, including isolated nodes at degree 0.
+- `bivariate-distribution` prints `simulation`, `parasite_degree`, `host_degree`, `count`.
+  Each count is the number of edges with that pair of endpoint degrees. An edgeless graph
+  contributes no rows.
+
 **Example:**
 
 ```bash
