@@ -1,4 +1,4 @@
-use anyhow::{bail, Error, Result};
+use anyhow::{Error, Result};
 use calm_io::*;
 use clap::{arg, crate_version, value_parser, ArgMatches, Command};
 use oxygraph::{
@@ -6,7 +6,7 @@ use oxygraph::{
     InteractionMatrixStats, LpaWbPlus, NullModel, PermutationTestResult,
 };
 use rayon::prelude::*;
-use std::{io::Write, path::PathBuf};
+use std::{collections::BTreeMap, io::Write, path::PathBuf};
 
 /// Create the CLI in clap.
 ///
@@ -311,8 +311,8 @@ pub fn cli() -> Command {
                         nodf: binary NODF nestedness score. \
                         lpawbplus: modularity Q via LPAwb+. \
                         dirtlpawbplus: modularity Q via DIRTLPAwb+. \
-                        degree-distribution: degree distribution for each stratum. \
-                        bivariate-distribution: joint (parasite degree, host degree) distribution. \
+                        degree-distribution: node counts by simulation, stratum and degree. \
+                        bivariate-distribution: edge counts by simulation, parasite degree and host degree. \
                         [default: nodf]")
                         .default_value("nodf")
                         .value_parser(["nodf", "lpawbplus", "dirtlpawbplus", "degree-distribution", "bivariate-distribution"])
@@ -713,10 +713,19 @@ pub fn process_matches(matches: &ArgMatches) -> Result<()> {
                 return Ok(());
             }
 
-            (0..n_sims).into_par_iter().try_for_each(|_| {
-                {
+            match calculation.as_str() {
+                "degree-distribution" => stdoutln!("simulation\tstratum\tdegree\tcount")?,
+                "bivariate-distribution" => {
+                    stdoutln!("simulation\tparasite_degree\thost_degree\tcount")?
+                }
+                _ => (),
+            }
+
+            (1..=n_sims)
+                .into_par_iter()
+                .try_for_each(|simulation| -> Result<()> {
                     let rand_graph =
-                        BipartiteGraph::random(parasite_number, host_number, edge_count).unwrap();
+                        BipartiteGraph::random(parasite_number, host_number, edge_count)?;
 
                     match calculation.as_str() {
                         "nodf" => {
@@ -725,36 +734,51 @@ pub fn process_matches(matches: &ArgMatches) -> Result<()> {
                             if !nodf.nodf.is_nan() {
                                 stdoutln!("{}", nodf.nodf)?;
                             }
-                            Ok::<(), Error>(())
                         }
                         "lpawbplus" => {
                             let im_mat = InteractionMatrix::from_bipartite(rand_graph);
                             let LpaWbPlus { modularity, .. } = im_mat.lpa_wb_plus(None);
                             stdoutln!("{}", modularity)?;
-                            Ok::<(), Error>(())
                         }
                         "dirtlpawbplus" => {
                             let im_mat = InteractionMatrix::from_bipartite(rand_graph);
                             let LpaWbPlus { modularity, .. } = im_mat.dirt_lpa_wb_plus(mini, reps);
                             stdoutln!("{}", modularity)?;
-                            Ok::<(), Error>(())
                         }
-                        // not sure how to implement these two yet, or how useful they will be.
                         "degree-distribution" => {
-                            bail!("Degree distribution simulations are not yet implemented.")
+                            use bipartite::Partition::{Hosts, Parasites};
+                            for stratum in [Parasites, Hosts] {
+                                let degrees = rand_graph.degrees(Some(stratum));
+                                let values = degrees.into_iter().map(|(_, _, degree)| degree);
+                                for (degree, count) in frequencies(values) {
+                                    stdoutln!("{simulation}\t{stratum}\t{degree}\t{count}")?;
+                                }
+                            }
                         }
                         "bivariate-distribution" => {
-                            bail!("Bivariate distributions not yet implemented.")
+                            let pairs = rand_graph.bivariate_degree_distribution();
+                            for ((parasite, host), count) in frequencies(pairs) {
+                                stdoutln!("{simulation}\t{parasite}\t{host}\t{count}")?;
+                            }
                         }
                         _ => unreachable!("clap should make sure we never reach here."),
                     }
-                }
-            })?;
+                    Ok(())
+                })?;
         }
         _ => unreachable!("Should never reach here."),
     }
 
     Ok(())
+}
+
+/// Count exact values so degrees remain comparable across simulated graphs.
+fn frequencies<T: Ord>(values: impl IntoIterator<Item = T>) -> BTreeMap<T, usize> {
+    let mut counts = BTreeMap::new();
+    for value in values {
+        *counts.entry(value).or_default() += 1;
+    }
+    counts
 }
 
 /// Parse the shared null-model arguments.
